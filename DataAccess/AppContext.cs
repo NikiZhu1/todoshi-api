@@ -1,0 +1,81 @@
+﻿using DataAccess.Models;
+using Microsoft.EntityFrameworkCore;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace DataAccess
+{
+    internal class AppContext(DbContextOptions<AppContext> options) : DbContext(options)
+    {
+        public DbSet<User> Users { get; set; }
+        public DbSet<ToDo> ToDos { get; set; }
+        public DbSet<TimePlan> TimePlans { get; set; }
+        public DbSet<TimeSlot> TimeSlots { get; set; }
+        public DbSet<ScheduledTask> ScheduledTasks { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<User>().HasKey(x => x.Id);
+
+            modelBuilder.Entity<ToDo>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.HasOne<User>()
+                    .WithMany()
+                    .HasForeignKey(x => x.UserId)
+                    .IsRequired();
+
+                entity.HasOne<TimePlan>()
+                    .WithMany()
+                    .HasForeignKey(x => x.TimePlanId)
+                    .IsRequired();
+
+                entity.Property(x => x.Deadline)
+                    .IsRequired(false);
+
+                entity.Property(x => x.Notes)
+                    .IsRequired(false);
+            });
+
+            modelBuilder.Entity<TimePlan>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.HasOne<User>()
+                    .WithMany()
+                    .HasForeignKey(x => x.UserId)
+                    .IsRequired();
+
+                entity.Property(x => x.Name)
+                    .IsRequired()
+                    .IsUnicode();
+            });
+
+            modelBuilder.Entity<TimeSlot>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.HasOne<TimePlan>()
+                    .WithMany()
+                    .HasForeignKey(x => x.TimePlanId)
+                    .IsRequired();
+            });
+
+            modelBuilder.Entity<ScheduledTask>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.HasOne<ToDo>()
+                    .WithMany()
+                    .HasForeignKey(x => x.TaskId)
+                    .IsRequired();
+            });
+
+            base.OnModelCreating(modelBuilder);
+        }
+    }
+}

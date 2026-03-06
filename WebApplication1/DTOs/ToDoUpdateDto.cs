@@ -1,0 +1,15 @@
+namespace WebApplication1.DTOs;
+
+public class ToDoUpdateDto
+{
+    public int TimePlanId { get; set; }
+    public string Title { get; set; }
+    public string? Notes { get; set; }
+    public int EstimatedDurationMinutes { get; set; }
+    public DateTime EarliestStart { get; set; }
+    public DateTime? Deadline { get; set; }
+    public bool IsSplittable { get; set; }
+    public bool IsPinned { get; set; }
+    public int Status { get; set; }
+    public string Color { get; set; }
+}
