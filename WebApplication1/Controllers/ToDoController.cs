@@ -54,6 +54,8 @@ public class ToDoController(IToDoService toDoService, ITimePlanService timePlanS
 
             if (dto.TimePlanId <= 0)
                 return BadRequest("TimePlanId must be greater than 0.");
+            if (dto.Priority is < 0 or > 2)
+                return BadRequest("Priority must be in range 0..2.");
 
             var createTimePlan = await timePlanService.GetByIdAsync(dto.TimePlanId);
             if (createTimePlan is null)
@@ -74,6 +76,7 @@ public class ToDoController(IToDoService toDoService, ITimePlanService timePlanS
                 IsSplittable = dto.IsSplittable,
                 IsPinned = dto.IsPinned,
                 Status = dto.Status,
+                Priority = (ToDoPriority)dto.Priority,
                 Color = dto.Color,
                 Created = DateTime.UtcNow
             };
@@ -103,6 +106,8 @@ public class ToDoController(IToDoService toDoService, ITimePlanService timePlanS
 
         if (dto.TimePlanId <= 0)
             return BadRequest("TimePlanId must be greater than 0.");
+        if (dto.Priority is < 0 or > 2)
+            return BadRequest("Priority must be in range 0..2.");
         
         var updateTimePlan = await timePlanService.GetByIdAsync(dto.TimePlanId);
         if (updateTimePlan is null)
@@ -122,6 +127,7 @@ public class ToDoController(IToDoService toDoService, ITimePlanService timePlanS
             existingToDo.IsSplittable = dto.IsSplittable;
             existingToDo.IsPinned = dto.IsPinned;
             existingToDo.Status = dto.Status;
+            existingToDo.Priority = (ToDoPriority)dto.Priority;
             existingToDo.Color = dto.Color;
 
             var success = await toDoService.UpdateAsync(existingToDo);

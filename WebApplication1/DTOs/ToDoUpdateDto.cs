@@ -11,5 +11,6 @@ public class ToDoUpdateDto
     public bool IsSplittable { get; set; }
     public bool IsPinned { get; set; }
     public int Status { get; set; }
+    public int Priority { get; set; }
     public string Color { get; set; }
 }

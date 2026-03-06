@@ -23,6 +23,7 @@ namespace DataAccess
             modelBuilder.Entity<ToDo>(entity =>
             {
                 entity.HasKey(x => x.Id);
+                entity.ToTable(t => t.HasCheckConstraint("CK_ToDos_Priority", "\"Priority\" IN (0, 1, 2)"));
 
                 entity.HasOne<User>()
                     .WithMany()

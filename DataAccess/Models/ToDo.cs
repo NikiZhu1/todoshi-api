@@ -55,6 +55,11 @@
         public int Status { get; set; }
 
         /// <summary>
+        /// Приоритет задачи: 0 - высокий , 1 - средний, 2 - низкий
+        /// </summary>
+        public ToDoPriority Priority { get; set; }
+
+        /// <summary>
         /// Цвет задачи
         /// </summary>
         public string Color { get; set; }

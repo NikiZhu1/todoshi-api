@@ -129,6 +129,9 @@ namespace DataAccess.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
+                    b.Property<int>("Priority")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -148,7 +151,10 @@ namespace DataAccess.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("ToDos");
+                    b.ToTable("ToDos", (string)null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ToDos_Priority", "\"Priority\" IN (0, 1, 2)");
+                        });
                 });
 
             modelBuilder.Entity("DataAccess.Models.User", b =>
