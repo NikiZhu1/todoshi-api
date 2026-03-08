@@ -12,6 +12,12 @@ internal class ScheduledTaskRepository(AppContext context) : IScheduledTaskRepos
         await context.SaveChangesAsync();
     }
 
+    public async Task AddRangeAsync(IEnumerable<ScheduledTask> scheduledTasks)
+    {
+        await context.ScheduledTasks.AddRangeAsync(scheduledTasks);
+        await context.SaveChangesAsync();
+    }
+
     public async Task UpdateAsync(ScheduledTask scheduledTask)
     {
         context.ScheduledTasks.Update(scheduledTask);
@@ -28,6 +34,23 @@ internal class ScheduledTaskRepository(AppContext context) : IScheduledTaskRepos
         }
     }
 
+    public async Task DeleteByIdsAsync(IEnumerable<int> ids)
+    {
+        var idsSet = ids.ToHashSet();
+        if (idsSet.Count == 0)
+            return;
+
+        var scheduledTasks = await context.ScheduledTasks
+            .Where(x => idsSet.Contains(x.Id))
+            .ToListAsync();
+
+        if (scheduledTasks.Count == 0)
+            return;
+
+        context.ScheduledTasks.RemoveRange(scheduledTasks);
+        await context.SaveChangesAsync();
+    }
+
     public async Task<ScheduledTask?> GetByIdAsync(int id)
     {
         return await context.ScheduledTasks
@@ -38,6 +61,17 @@ internal class ScheduledTaskRepository(AppContext context) : IScheduledTaskRepos
     {
         return await context.ScheduledTasks
             .Where(x => x.TaskId == taskId)
+            .ToListAsync();
+    }
+
+    public async Task<IEnumerable<ScheduledTask>> GetByTaskIdsAsync(IEnumerable<int> taskIds)
+    {
+        var idsSet = taskIds.ToHashSet();
+        if (idsSet.Count == 0)
+            return [];
+
+        return await context.ScheduledTasks
+            .Where(x => idsSet.Contains(x.TaskId))
             .ToListAsync();
     }
 }

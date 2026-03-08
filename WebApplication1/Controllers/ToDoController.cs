@@ -10,7 +10,10 @@ namespace WebApplication1.Controllers;
 [ApiController]
 [Route("ToDo")]
 [Authorize]
-public class ToDoController(IToDoService toDoService, ITimePlanService timePlanService) : ControllerBase
+public class ToDoController(
+    IToDoService toDoService,
+    ITimePlanService timePlanService,
+    IToDoPlanningService toDoPlanningService) : ControllerBase
 {
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetByIdAsync(int id)
@@ -83,6 +86,28 @@ public class ToDoController(IToDoService toDoService, ITimePlanService timePlanS
 
             await toDoService.AddAsync(toDo);
             return Ok(toDo);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpPost("plan")]
+    public async Task<IActionResult> PlanAsync([FromQuery] string? timeZoneId = null)
+    {
+        try
+        {
+            var authorizedUserId = GetAuthorizedUserId();
+            if (authorizedUserId is null)
+                return Unauthorized("Invalid token");
+
+            var result = await toDoPlanningService.PlanAsync(authorizedUserId.Value, timeZoneId);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ex.Message);
         }
         catch (Exception ex)
         {

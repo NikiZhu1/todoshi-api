@@ -21,7 +21,18 @@ public class ScheduledTaskController(IScheduledTaskService scheduledTaskService,
             if (scheduledTask is null)
                 return NotFound("ScheduledTask not found");
 
-            return Ok(scheduledTask);
+            var authorizedUserId = GetAuthorizedUserId();
+            if (authorizedUserId is null)
+                return Unauthorized("Invalid token");
+
+            var toDo = await toDoService.GetByIdAsync(scheduledTask.TaskId);
+            if (toDo is null)
+                return NotFound("ToDo not found");
+
+            if (toDo.UserId != authorizedUserId.Value)
+                return StatusCode(403, new { error = "You can only access your own scheduled tasks" });
+
+            return Ok(ToResponse(scheduledTask, toDo));
         }
         catch (Exception ex)
         {
@@ -34,8 +45,47 @@ public class ScheduledTaskController(IScheduledTaskService scheduledTaskService,
     {
         try
         {
+            var authorizedUserId = GetAuthorizedUserId();
+            if (authorizedUserId is null)
+                return Unauthorized("Invalid token");
+
+            var toDo = await toDoService.GetByIdAsync(taskId);
+            if (toDo is null)
+                return NotFound("ToDo not found");
+
+            if (toDo.UserId != authorizedUserId.Value)
+                return StatusCode(403, new { error = "You can only access your own scheduled tasks" });
+
             var scheduledTasks = await scheduledTaskService.GetByTaskIdAsync(taskId);
-            return Ok(scheduledTasks);
+            return Ok(scheduledTasks.Select(x => ToResponse(x, toDo)));
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpGet("by-user/{userId:int}")]
+    public async Task<IActionResult> GetByUserIdAsync(int userId)
+    {
+        try
+        {
+            var authorizedUserId = GetAuthorizedUserId();
+            if (authorizedUserId is null)
+                return Unauthorized("Invalid token");
+
+            if (authorizedUserId.Value != userId)
+                return StatusCode(403, new { error = "You can only access your own scheduled tasks" });
+
+            var toDos = await toDoService.GetByUserIdAsync(userId);
+            var result = new List<object>();
+            foreach (var toDo in toDos)
+            {
+                var scheduledTasks = await scheduledTaskService.GetByTaskIdAsync(toDo.Id);
+                result.AddRange(scheduledTasks.Select(x => ToResponse(x, toDo)));
+            }
+
+            return Ok(result);
         }
         catch (Exception ex)
         {
@@ -70,7 +120,7 @@ public class ScheduledTaskController(IScheduledTaskService scheduledTaskService,
             };
 
             await scheduledTaskService.AddAsync(scheduledTask);
-            return Ok(scheduledTask);
+            return Ok(ToResponse(scheduledTask, toDo));
         }
         catch (Exception ex)
         {
@@ -109,7 +159,7 @@ public class ScheduledTaskController(IScheduledTaskService scheduledTaskService,
             if (!success)
                 return StatusCode(500, "Failed to update scheduled task due to server error.");
 
-            return Ok(existingScheduledTask);
+            return Ok(ToResponse(existingScheduledTask, toDo));
         }
         catch (Exception ex)
         {
@@ -156,5 +206,16 @@ public class ScheduledTaskController(IScheduledTaskService scheduledTaskService,
             return null;
 
         return userId;
+    }
+
+    private static object ToResponse(ScheduledTask scheduledTask, ToDo toDo)
+    {
+        return new
+        {
+            scheduledTask.Id,
+            scheduledTask.StartTime,
+            scheduledTask.EndTime,
+            Task = toDo
+        };
     }
 }
