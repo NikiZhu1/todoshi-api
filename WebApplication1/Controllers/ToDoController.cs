@@ -8,7 +8,7 @@ using WebApplication1.DTOs;
 namespace WebApplication1.Controllers;
 
 [ApiController]
-[Route("ToDo")]
+[Route("api/todo")]
 [Authorize]
 public class ToDoController(
     IToDoService toDoService,

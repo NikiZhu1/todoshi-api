@@ -40,4 +40,14 @@ internal class TimePlanService(ITimePlanRepository timePlanRepository) : ITimePl
     {
         return await timePlanRepository.GetByUserIdAsync(userId);
     }
+
+    public async Task<TimePlan?> GetByIdWithSlotsAsync(int id)
+    {
+        return await timePlanRepository.GetByIdWithSlotsAsync(id);
+    }
+
+    public async Task<IEnumerable<TimePlan>> GetByUserIdWithSlotsAsync(int userId)
+    {
+        return await timePlanRepository.GetByUserIdWithSlotsAsync(userId);
+    }
 }

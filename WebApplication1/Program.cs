@@ -60,6 +60,17 @@ builder.Services.AddSwaggerGen(c =>
         });
 });
 
+builder.Services.AddCors(options =>
+    {
+        options.AddDefaultPolicy(policy =>
+        {
+            policy.WithOrigins("http://localhost:3000", "http://localhost:8080");
+            policy.AllowAnyHeader();
+            policy.AllowAnyMethod();
+        });
+
+    });
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -72,6 +83,8 @@ app.UseHttpsRedirection();
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.UseCors();
 
 app.MapControllers();
 

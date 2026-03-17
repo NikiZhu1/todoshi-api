@@ -13,4 +13,8 @@ public interface ITimePlanService
     Task<TimePlan?> GetByIdAsync(int id);
 
     Task<IEnumerable<TimePlan>> GetByUserIdAsync(int userId);
+
+    Task<TimePlan?> GetByIdWithSlotsAsync(int id);
+
+    Task<IEnumerable<TimePlan>> GetByUserIdWithSlotsAsync(int userId);
 }

@@ -9,23 +9,9 @@ using WebApplication1.DTOs;
 namespace WebApplication1.Controllers;
 
 [ApiController]
-[Route("User")]
+[Route("api/user")]
 public class UserController(IUserService userService) : ControllerBase
 {
-    [HttpGet("all")]
-    public async Task<IActionResult> GetAllAsync()
-    {
-        try
-        {
-            var users = await userService.GetAllAsync();
-            return Ok(users.Select(MapUserToResponse));
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(ex.Message);
-        }
-    }
-
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetByIdAsync(int id)
     {
@@ -61,11 +47,11 @@ public class UserController(IUserService userService) : ControllerBase
     }
 
     [HttpPost("login")]
-    public async Task<IActionResult> LoginAsync(string username, string password)
+    public async Task<IActionResult> LoginAsync([FromBody] AuthDto dto)
     {
         try
         {
-            var token = await userService.LoginAsync(username, password);
+            var token = await userService.LoginAsync(dto.Username, dto.Password);
             if (string.IsNullOrEmpty(token))
                 return Unauthorized("Invalid username or password");
 
@@ -78,12 +64,12 @@ public class UserController(IUserService userService) : ControllerBase
     }
 
     [HttpPost("register")]
-    public async Task<IActionResult> RegisterAsync(string username, string password)
+    public async Task<IActionResult> RegisterAsync([FromBody] AuthDto dto)
     {
         string token;
         try
         {
-            token = await userService.RegisterAsync(username, password);
+            token = await userService.RegisterAsync(dto.Username, dto.Password);
             if (string.IsNullOrEmpty(token))
                 return Conflict("This username is already in use");
 

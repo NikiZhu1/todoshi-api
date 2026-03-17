@@ -8,7 +8,7 @@ using WebApplication1.DTOs;
 namespace WebApplication1.Controllers;
 
 [ApiController]
-[Route("ScheduledTask")]
+[Route("api/scheduledtask")]
 [Authorize]
 public class ScheduledTaskController(IScheduledTaskService scheduledTaskService, IToDoService toDoService) : ControllerBase
 {

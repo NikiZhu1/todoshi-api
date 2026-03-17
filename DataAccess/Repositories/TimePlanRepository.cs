@@ -40,4 +40,19 @@ internal class TimePlanRepository(AppContext context) : ITimePlanRepository
             .Where(x => x.UserId == userId)
             .ToListAsync();
     }
+
+    public async Task<TimePlan?> GetByIdWithSlotsAsync(int id)
+    {
+        return await context.TimePlans
+            .Include(x => x.Slots)
+            .FirstOrDefaultAsync(x => x.Id == id);
+    }
+
+    public async Task<IEnumerable<TimePlan>> GetByUserIdWithSlotsAsync(int userId)
+    {
+        return await context.TimePlans
+            .Include(x => x.Slots)
+            .Where(x => x.UserId == userId)
+            .ToListAsync();
+    }
 }

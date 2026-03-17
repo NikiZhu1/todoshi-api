@@ -56,7 +56,7 @@ namespace DataAccess
                 entity.HasKey(x => x.Id);
 
                 entity.HasOne<TimePlan>()
-                    .WithMany()
+                    .WithMany(x => x.Slots)
                     .HasForeignKey(x => x.TimePlanId)
                     .IsRequired();
             });
