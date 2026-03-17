@@ -49,6 +49,9 @@ namespace DataAccess
                 entity.Property(x => x.Name)
                     .IsRequired()
                     .IsUnicode();
+
+                entity.Property(x => x.IsDefault)
+                    .HasDefaultValue(false);
             });
 
             modelBuilder.Entity<TimeSlot>(entity =>

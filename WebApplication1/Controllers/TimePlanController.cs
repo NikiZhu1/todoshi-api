@@ -55,7 +55,8 @@ public class TimePlanController(ITimePlanService timePlanService) : ControllerBa
             var timePlan = new TimePlan
             {
                 UserId = authorizedUserId.Value,
-                Name = dto.Name
+                Name = dto.Name,
+                IsDefault = dto.IsDefault
             };
 
             await timePlanService.AddAsync(timePlan);
@@ -83,7 +84,11 @@ public class TimePlanController(ITimePlanService timePlanService) : ControllerBa
             if (existingPlan.UserId != authorizedUserId.Value)
                 return StatusCode(403, new { error = "You can only edit your own time plan" });
 
-            existingPlan.Name = dto.Name;
+            if (!string.IsNullOrWhiteSpace(dto.Name))
+                existingPlan.Name = dto.Name;
+
+            if (dto.IsDefault.HasValue)
+                existingPlan.IsDefault = dto.IsDefault.Value;
 
             var success = await timePlanService.UpdateAsync(existingPlan);
             if (!success)

@@ -76,18 +76,18 @@ public class TimeSlotController(ITimeSlotService timeSlotService, ITimePlanServi
         }
     }
 
-    [HttpPut("{timePlanId:int}/{slotId:int}")]
-    public async Task<IActionResult> UpdateAsync(int timePlanId, int slotId, [FromBody] TimeSlotCreateDto dto)
+    [HttpPut("{slotId:int}")]
+    public async Task<IActionResult> UpdateAsync(int slotId, [FromBody] TimeSlotCreateDto dto)
     {
         try
         {
-            var timePlan = await timePlanService.GetByIdAsync(timePlanId);
+            var existingSlot = await timeSlotService.GetByIdAsync(slotId);
+            if (existingSlot is null)
+                return NotFound("Time slot not found");
+
+            var timePlan = await timePlanService.GetByIdAsync(existingSlot.TimePlanId);
             if (timePlan is null)
                 return NotFound("Time plan not found");
-
-            var existingSlot = await timeSlotService.GetByIdAsync(slotId);
-            if (existingSlot is null || existingSlot.TimePlanId != timePlanId)
-                return NotFound("Time slot not found");
 
             var authorizedUserId = GetAuthorizedUserId();
             if (authorizedUserId is null)
@@ -118,18 +118,18 @@ public class TimeSlotController(ITimeSlotService timeSlotService, ITimePlanServi
         }
     }
 
-    [HttpDelete("{timePlanId:int}/{slotId:int}")]
-    public async Task<IActionResult> DeleteAsync(int timePlanId, int slotId)
+    [HttpDelete("{slotId:int}")]
+    public async Task<IActionResult> DeleteAsync(int slotId)
     {
         try
         {
-            var timePlan = await timePlanService.GetByIdAsync(timePlanId);
+            var existingSlot = await timeSlotService.GetByIdAsync(slotId);
+            if (existingSlot is null)
+                return NotFound("Time slot not found");
+
+            var timePlan = await timePlanService.GetByIdAsync(existingSlot.TimePlanId);
             if (timePlan is null)
                 return NotFound("Time plan not found");
-
-            var existingSlot = await timeSlotService.GetByIdAsync(slotId);
-            if (existingSlot is null || existingSlot.TimePlanId != timePlanId)
-                return NotFound("Time slot not found");
 
             var authorizedUserId = GetAuthorizedUserId();
             if (authorizedUserId is null)

@@ -54,6 +54,11 @@ namespace DataAccess.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("IsDefault")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .IsUnicode(true)
@@ -151,7 +156,7 @@ namespace DataAccess.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("ToDos", (string)null, t =>
+                    b.ToTable("ToDos", t =>
                         {
                             t.HasCheckConstraint("CK_ToDos_Priority", "\"Priority\" IN (0, 1, 2)");
                         });
@@ -202,7 +207,7 @@ namespace DataAccess.Migrations
             modelBuilder.Entity("DataAccess.Models.TimeSlot", b =>
                 {
                     b.HasOne("DataAccess.Models.TimePlan", null)
-                        .WithMany()
+                        .WithMany("Slots")
                         .HasForeignKey("TimePlanId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -221,6 +226,11 @@ namespace DataAccess.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("DataAccess.Models.TimePlan", b =>
+                {
+                    b.Navigation("Slots");
                 });
 #pragma warning restore 612, 618
         }

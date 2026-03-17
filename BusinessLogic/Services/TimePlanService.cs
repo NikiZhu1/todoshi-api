@@ -27,6 +27,9 @@ internal class TimePlanService(ITimePlanRepository timePlanRepository) : ITimePl
         if (existingTimePlan == null)
             return false;
 
+        if (existingTimePlan.IsDefault)
+            throw new InvalidOperationException("Default time plan cannot be deleted.");
+
         await timePlanRepository.DeleteAsync(id);
         return true;
     }

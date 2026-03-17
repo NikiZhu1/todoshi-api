@@ -55,18 +55,22 @@ public class ToDoController(
             if (authorizedUserId is null)
                 return Unauthorized("Invalid token");
 
-            if (dto.TimePlanId <= 0)
-                return BadRequest("TimePlanId must be greater than 0.");
+            // if (dto.TimePlanId <= 0)
+            //     return BadRequest("TimePlanId must be greater than 0.");
+
             if (dto.Priority is < 0 or > 2)
                 return BadRequest("Priority must be in range 0..2.");
 
-            var createTimePlan = await timePlanService.GetByIdAsync(dto.TimePlanId);
-            if (createTimePlan is null)
-                return BadRequest("Specified TimePlan does not exist.");
-
-            if (createTimePlan.UserId != authorizedUserId.Value)
-                return StatusCode(403, new { error = "You can only use your own TimePlan" });
-
+            if (dto.TimePlanId > 0)
+            {
+                var createTimePlan = await timePlanService.GetByIdAsync(dto.TimePlanId);
+                if (createTimePlan is null)
+                    return BadRequest("Specified TimePlan does not exist.");
+                
+                if (createTimePlan.UserId != authorizedUserId.Value)
+                    return StatusCode(403, new { error = "You can only use your own TimePlan" });
+            }
+            
             var toDo = new ToDo
             {
                 UserId = authorizedUserId.Value,
