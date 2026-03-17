@@ -35,8 +35,8 @@ internal class UserService(IUserRepository userRepository) : IUserService
             Created = DateTime.UtcNow
         };
 
-        string token = TokenGeneration.GenerateToken(user.Id);
         await userRepository.AddAsync(user);
+        string token = TokenGeneration.GenerateToken(user.Id);
         return token;
     }
 
