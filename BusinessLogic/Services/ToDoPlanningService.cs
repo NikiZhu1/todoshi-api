@@ -1,7 +1,7 @@
 using BusinessLogic.Services.Interfaces;
 using DataAccess.Models;
 using DataAccess.Repositories.Interfaces;
-using Google.OrTools.Sat;
+using System.Collections.Concurrent;
 
 namespace BusinessLogic.Services;
 
@@ -10,260 +10,231 @@ internal sealed class ToDoPlanningService(
     ITimeSlotRepository timeSlotRepository,
     IScheduledTaskRepository scheduledTaskRepository) : IToDoPlanningService
 {
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> PlanningLocks = new();
     private const int DefaultPlanningHorizonDays = 30;
-    private const int CandidateStepMinutes = 5;
-    private const int MaxSolveSeconds = 20;
 
     public async Task<ToDoPlanningResult> PlanAsync(int userId, string? timeZoneId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var timeZone = ResolveTimeZone(timeZoneId);
-        var allToDos = (await toDoRepository.GetByUserIdAsync(userId)).ToList();
-        var activeToDos = allToDos
-            .Where(x => x.Status != 2)
-            .ToList();
+        var planningLock = PlanningLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        await planningLock.WaitAsync(cancellationToken);
 
-        var planningStartLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone);
-
-        if (activeToDos.Count == 0)
+        try
         {
-            var emptyEndUtc = ToUtc(planningStartLocal.AddDays(DefaultPlanningHorizonDays), timeZone);
-            return new ToDoPlanningResult(
-                SolverStatus: "NoActiveTasks",
-                TimeZoneId: timeZone.Id,
-                HorizonStartUtc: DateTime.UtcNow,
-                HorizonEndUtc: emptyEndUtc,
-                ConsideredTasks: 0,
-                ScheduledTasks: 0,
-                CreatedSegments: 0,
-                UpdatedStatuses: 0,
-                PreservedSegments: 0);
-        }
+            var timeZone = ResolveTimeZone(timeZoneId);
+            var nowUtc = DateTime.UtcNow;
+            var planningStartLocal = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, timeZone);
 
-        var allActiveHaveDeadline = activeToDos.All(x => x.Deadline.HasValue);
-        var planningEndLocal = allActiveHaveDeadline
-            ? activeToDos.Max(x => ToUserLocal(x.Deadline!.Value, timeZone))
-            : planningStartLocal.AddDays(DefaultPlanningHorizonDays);
+            var allToDos = (await toDoRepository.GetByUserIdAsync(userId)).ToList();
+            var activeToDos = allToDos.Where(x => x.Status != 2).ToList();
 
-        if (planningEndLocal <= planningStartLocal)
-            planningEndLocal = planningStartLocal.AddDays(DefaultPlanningHorizonDays);
+            if (activeToDos.Count == 0)
+            {
+                return new ToDoPlanningResult(
+                    SolverStatus: "NoActiveTasks",
+                    TimeZoneId: timeZone.Id,
+                    HorizonStartUtc: nowUtc,
+                    HorizonEndUtc: ToUtc(planningStartLocal.AddDays(DefaultPlanningHorizonDays), timeZone),
+                    ConsideredTasks: 0,
+                    ScheduledTasks: 0,
+                    CreatedSegments: 0,
+                    UpdatedStatuses: 0,
+                    PreservedSegments: 0);
+            }
 
-        var planningStartUtc = ToUtc(planningStartLocal, timeZone);
-        var planningEndUtc = ToUtc(planningEndLocal, timeZone);
+            var allActiveHaveDeadline = activeToDos.All(x => x.Deadline.HasValue);
+            var planningEndLocal = allActiveHaveDeadline
+                ? activeToDos.Max(x => ToUserLocal(x.Deadline!.Value, timeZone))
+                : planningStartLocal.AddDays(DefaultPlanningHorizonDays);
+            if (planningEndLocal <= planningStartLocal)
+                planningEndLocal = planningStartLocal.AddDays(DefaultPlanningHorizonDays);
 
-        var reschedulableToDos = activeToDos
-            .Where(x => !x.IsPinned)
-            .Where(x => ToUserLocal(x.EarliestStart, timeZone) < planningEndLocal)
-            .Where(x => x.EstimatedDurationMinutes > 0)
-            .ToList();
+            var planningStartUtc = ToUtc(planningStartLocal, timeZone);
+            var planningEndUtc = ToUtc(planningEndLocal, timeZone);
 
-        var allTaskIds = allToDos.Select(x => x.Id).ToHashSet();
-        var existingScheduled = (await scheduledTaskRepository.GetByTaskIdsAsync(allTaskIds)).ToList();
-
-        var reschedulableIds = reschedulableToDos.Select(x => x.Id).ToHashSet();
-        var scheduledToReplace = existingScheduled
-            .Where(x => reschedulableIds.Contains(x.TaskId))
-            .Where(x => Overlaps(x.StartTime, x.EndTime, planningStartUtc, planningEndUtc))
-            .ToList();
-
-        var scheduledToReplaceIds = scheduledToReplace.Select(x => x.Id).ToHashSet();
-        var fixedIntervals = existingScheduled
-            .Where(x => !scheduledToReplaceIds.Contains(x.Id))
-            .Where(x => Overlaps(x.StartTime, x.EndTime, planningStartUtc, planningEndUtc))
-            .Select(x => new TimeInterval(x.StartTime, x.EndTime))
-            .ToList();
-
-        if (reschedulableToDos.Count == 0)
-        {
-            return new ToDoPlanningResult(
-                SolverStatus: "NothingToReschedule",
-                TimeZoneId: timeZone.Id,
-                HorizonStartUtc: planningStartUtc,
-                HorizonEndUtc: planningEndUtc,
-                ConsideredTasks: 0,
-                ScheduledTasks: 0,
-                CreatedSegments: 0,
-                UpdatedStatuses: 0,
-                PreservedSegments: fixedIntervals.Count);
-        }
-
-        var uniquePlanIds = reschedulableToDos
-            .Select(x => x.TimePlanId)
-            .Distinct()
-            .ToList();
-
-        var slotsByPlanId = new Dictionary<int, List<TimeSlot>>();
-        foreach (var planId in uniquePlanIds)
-        {
-            var slots = (await timeSlotRepository.GetByTimePlanIdAsync(planId))
-                .OrderBy(x => x.DayOfWeek)
-                .ThenBy(x => x.StartTime)
+            var reschedulableToDos = activeToDos
+                .Where(x => !x.IsPinned)
+                .Where(x => x.EstimatedDurationMinutes > 0)
+                .Where(x => ToUserLocal(x.EarliestStart, timeZone) < planningEndLocal)
+                .OrderBy(x => (int)x.Priority)
+                .ThenBy(x => ToUserLocal(x.EarliestStart, timeZone))
+                .ThenBy(x => x.Created)
+                .ThenBy(x => x.Id)
                 .ToList();
 
-            slotsByPlanId[planId] = slots;
-        }
-
-        var windowsByPlanId = slotsByPlanId.ToDictionary(
-            x => x.Key,
-            x => BuildPlanWindows(x.Value, planningStartLocal, planningEndLocal));
-
-        var model = new CpModel();
-        var candidates = new List<CandidateDecision>();
-        var partVariablesByTask = new Dictionary<(int TaskId, int PartIndex), List<BoolVar>>();
-
-        foreach (var toDo in reschedulableToDos)
-        {
-            if (!windowsByPlanId.TryGetValue(toDo.TimePlanId, out var windows) || windows.Count == 0)
-                continue;
-
-            var earliestStartLocal = ToUserLocal(toDo.EarliestStart, timeZone);
-            var deadlineLocal = toDo.Deadline.HasValue
-                ? ToUserLocal(toDo.Deadline.Value, timeZone)
-                : (DateTime?)null;
-
-            var partDurations = GetTaskPartDurations(toDo);
-            for (var partIndex = 0; partIndex < partDurations.Count; partIndex++)
+            if (reschedulableToDos.Count == 0)
             {
-                var partDuration = partDurations[partIndex];
-                var decisions = BuildPartDecisions(
-                    toDo,
-                    partIndex,
-                    partDuration,
+                return new ToDoPlanningResult(
+                    SolverStatus: "NothingToReschedule",
+                    TimeZoneId: timeZone.Id,
+                    HorizonStartUtc: planningStartUtc,
+                    HorizonEndUtc: planningEndUtc,
+                    ConsideredTasks: 0,
+                    ScheduledTasks: 0,
+                    CreatedSegments: 0,
+                    UpdatedStatuses: 0,
+                    PreservedSegments: 0);
+            }
+
+            var allTaskIds = allToDos.Select(x => x.Id).ToHashSet();
+            var existingScheduled = (await scheduledTaskRepository.GetByTaskIdsAsync(allTaskIds)).ToList();
+            var reschedulableIds = reschedulableToDos.Select(x => x.Id).ToHashSet();
+
+            var scheduledToReplace = existingScheduled
+                .Where(x => reschedulableIds.Contains(x.TaskId))
+                .Where(x => Overlaps(x.StartTime, x.EndTime, planningStartUtc, planningEndUtc))
+                .ToList();
+            var scheduledToReplaceIds = scheduledToReplace
+                .Select(x => x.Id)
+                .ToHashSet();
+            var pastScheduledIds = existingScheduled
+                .Where(x => reschedulableIds.Contains(x.TaskId))
+                .Where(x => x.EndTime <= planningStartUtc)
+                .Select(x => x.Id)
+                .ToHashSet();
+            var scheduledIdsToDelete = scheduledToReplaceIds
+                .Union(pastScheduledIds)
+                .ToHashSet();
+
+            var preservedMinutesByTaskId = existingScheduled
+                .Where(x => !scheduledIdsToDelete.Contains(x.Id))
+                .Where(x => x.EndTime > planningStartUtc)
+                .GroupBy(x => x.TaskId)
+                .ToDictionary(
+                    x => x.Key,
+                    x => (int)Math.Ceiling(x.Sum(item => (item.EndTime - item.StartTime).TotalMinutes)));
+            var previousIntervalsByTaskId = scheduledToReplace
+                .GroupBy(x => x.TaskId)
+                .ToDictionary(
+                    x => x.Key,
+                    x => x.Select(item => new LocalInterval(
+                            ToUserLocal(item.StartTime, timeZone),
+                            ToUserLocal(item.EndTime, timeZone)))
+                        .ToList());
+
+            var occupiedIntervals = MergeIntervals(existingScheduled
+                .Where(x => !scheduledIdsToDelete.Contains(x.Id))
+                .Where(x => Overlaps(x.StartTime, x.EndTime, planningStartUtc, planningEndUtc))
+                .Select(x => new LocalInterval(
+                    ToUserLocal(x.StartTime, timeZone),
+                    ToUserLocal(x.EndTime, timeZone)))
+                .ToList());
+            var preservedSegmentsCount = occupiedIntervals.Count;
+
+            var uniquePlanIds = reschedulableToDos.Select(x => x.TimePlanId).Distinct().ToList();
+            var windowsByPlanId = new Dictionary<int, List<PlanWindow>>();
+            foreach (var planId in uniquePlanIds)
+            {
+                var slots = (await timeSlotRepository.GetByTimePlanIdAsync(planId))
+                    .OrderBy(x => x.DayOfWeek)
+                    .ThenBy(x => x.StartTime)
+                    .ToList();
+                windowsByPlanId[planId] = BuildPlanWindows(slots, planningStartLocal, planningEndLocal);
+            }
+
+            var newScheduledTasks = new List<ScheduledTask>();
+            var plannedTaskIds = new HashSet<int>();
+
+            foreach (var toDo in reschedulableToDos)
+            {
+                if (!windowsByPlanId.TryGetValue(toDo.TimePlanId, out var windows) || windows.Count == 0)
+                    continue;
+
+                var preservedMinutes = preservedMinutesByTaskId.TryGetValue(toDo.Id, out var value)
+                    ? value
+                    : 0;
+                var remainingMinutes = Math.Max(0, toDo.EstimatedDurationMinutes - preservedMinutes);
+                if (remainingMinutes <= 0)
+                {
+                    plannedTaskIds.Add(toDo.Id);
+                    continue;
+                }
+
+                var earliestStartLocal = Max(ToUserLocal(toDo.EarliestStart, timeZone), planningStartLocal);
+                var deadlineLocal = toDo.Deadline.HasValue
+                    ? ToUserLocal(toDo.Deadline.Value, timeZone)
+                    : (DateTime?)null;
+                var taskPreferredOccupied = previousIntervalsByTaskId.TryGetValue(toDo.Id, out var previousIntervals)
+                    ? MergeIntervals(occupiedIntervals.Concat(previousIntervals))
+                    : occupiedIntervals.ToList();
+
+                var taskIntervals = TryScheduleTaskIntervals(
                     windows,
+                    taskPreferredOccupied,
                     earliestStartLocal,
                     deadlineLocal,
-                    planningStartLocal,
                     planningEndLocal,
-                    fixedIntervals,
-                    timeZone,
-                    model);
+                    remainingMinutes,
+                    toDo.IsSplittable);
 
-                if (!partVariablesByTask.TryGetValue((toDo.Id, partIndex), out var partVars))
+                if (taskIntervals.Count == 0 && previousIntervalsByTaskId.ContainsKey(toDo.Id))
                 {
-                    partVars = [];
-                    partVariablesByTask[(toDo.Id, partIndex)] = partVars;
+                    // Fallback: allow previous intervals if no alternative placement exists.
+                    taskIntervals = TryScheduleTaskIntervals(
+                        windows,
+                        occupiedIntervals.ToList(),
+                        earliestStartLocal,
+                        deadlineLocal,
+                        planningEndLocal,
+                        remainingMinutes,
+                        toDo.IsSplittable);
                 }
 
-                foreach (var decision in decisions)
+                if (taskIntervals.Count == 0)
+                    continue;
+
+                plannedTaskIds.Add(toDo.Id);
+                foreach (var interval in taskIntervals.OrderBy(x => x.StartLocal))
                 {
-                    partVars.Add(decision.Variable);
-                    candidates.Add(decision);
+                    AddOccupiedInterval(occupiedIntervals, interval);
+                    newScheduledTasks.Add(new ScheduledTask
+                    {
+                        TaskId = toDo.Id,
+                        StartTime = ToUtc(interval.StartLocal, timeZone),
+                        EndTime = ToUtc(interval.EndLocal, timeZone)
+                    });
                 }
             }
-        }
 
-        foreach (var (_, variables) in partVariablesByTask)
-        {
-            if (variables.Count == 0)
-                continue;
+            if (scheduledIdsToDelete.Count > 0)
+                await scheduledTaskRepository.DeleteByIdsAsync(scheduledIdsToDelete);
 
-            model.Add(LinearExpr.Sum(variables) <= 1);
-        }
+            if (newScheduledTasks.Count > 0)
+                await scheduledTaskRepository.AddRangeAsync(newScheduledTasks);
 
-        foreach (var toDo in reschedulableToDos.Where(x => x.IsSplittable))
-        {
-            if (!partVariablesByTask.TryGetValue((toDo.Id, 0), out var firstPartVariables) ||
-                !partVariablesByTask.TryGetValue((toDo.Id, 1), out var secondPartVariables) ||
-                firstPartVariables.Count == 0 ||
-                secondPartVariables.Count == 0)
+            var updatedStatuses = 0;
+            foreach (var toDo in reschedulableToDos)
             {
-                continue;
+                if (toDo.Status != 0)
+                    continue;
+
+                var preservedMinutes = preservedMinutesByTaskId.TryGetValue(toDo.Id, out var value)
+                    ? value
+                    : 0;
+                if (!plannedTaskIds.Contains(toDo.Id) && preservedMinutes <= 0)
+                    continue;
+
+                toDo.Status = 1;
+                await toDoRepository.UpdateAsync(toDo);
+                updatedStatuses++;
             }
 
-            var firstPartSum = LinearExpr.Sum(firstPartVariables);
-            var secondPartSum = LinearExpr.Sum(secondPartVariables);
-
-            model.Add(secondPartSum <= firstPartSum);
-        }
-
-        var sortedCandidates = candidates
-            .OrderBy(x => x.StartUtc)
-            .ToList();
-
-        for (var i = 0; i < sortedCandidates.Count; i++)
-        {
-            var left = sortedCandidates[i];
-            for (var j = i + 1; j < sortedCandidates.Count; j++)
-            {
-                var right = sortedCandidates[j];
-                if (right.StartUtc >= left.EndUtc)
-                    break;
-
-                model.Add(left.Variable + right.Variable <= 1);
-            }
-        }
-
-        model.Maximize(LinearExpr.Sum(candidates.Select(x =>
-            x.Variable * (x.Score * 1000L - (x.StartOffsetMinutes / 5L)))));
-
-        var solver = new CpSolver
-        {
-            StringParameters = $"max_time_in_seconds:{MaxSolveSeconds} num_search_workers:8"
-        };
-
-        var status = solver.Solve(model);
-        if (status is not (CpSolverStatus.Feasible or CpSolverStatus.Optimal))
-        {
             return new ToDoPlanningResult(
-                SolverStatus: status.ToString(),
+                SolverStatus: "GreedyScheduled",
                 TimeZoneId: timeZone.Id,
                 HorizonStartUtc: planningStartUtc,
                 HorizonEndUtc: planningEndUtc,
                 ConsideredTasks: reschedulableToDos.Count,
-                ScheduledTasks: 0,
-                CreatedSegments: 0,
-                UpdatedStatuses: 0,
-                PreservedSegments: fixedIntervals.Count);
+                ScheduledTasks: plannedTaskIds.Count,
+                CreatedSegments: newScheduledTasks.Count,
+                UpdatedStatuses: updatedStatuses,
+                PreservedSegments: preservedSegmentsCount);
         }
-
-        var selectedDecisions = candidates
-            .Where(x => solver.BooleanValue(x.Variable))
-            .ToList();
-
-        if (scheduledToReplaceIds.Count > 0)
-            await scheduledTaskRepository.DeleteByIdsAsync(scheduledToReplaceIds);
-
-        if (selectedDecisions.Count > 0)
+        finally
         {
-            var scheduledTasks = selectedDecisions
-                .Select(x => new ScheduledTask
-                {
-                    TaskId = x.TaskId,
-                    StartTime = x.StartUtc,
-                    EndTime = x.EndUtc
-                })
-                .OrderBy(x => x.StartTime)
-                .ToList();
-
-            await scheduledTaskRepository.AddRangeAsync(scheduledTasks);
+            planningLock.Release();
         }
-
-        var plannedTaskIds = selectedDecisions
-            .Select(x => x.TaskId)
-            .ToHashSet();
-
-        var updatedStatuses = 0;
-        foreach (var toDo in reschedulableToDos)
-        {
-            if (!plannedTaskIds.Contains(toDo.Id) || toDo.Status != 0)
-                continue;
-
-            toDo.Status = 1;
-            await toDoRepository.UpdateAsync(toDo);
-            updatedStatuses++;
-        }
-
-        return new ToDoPlanningResult(
-            SolverStatus: status.ToString(),
-            TimeZoneId: timeZone.Id,
-            HorizonStartUtc: planningStartUtc,
-            HorizonEndUtc: planningEndUtc,
-            ConsideredTasks: reschedulableToDos.Count,
-            ScheduledTasks: plannedTaskIds.Count,
-            CreatedSegments: selectedDecisions.Count,
-            UpdatedStatuses: updatedStatuses,
-            PreservedSegments: fixedIntervals.Count);
     }
 
     private static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
@@ -296,12 +267,12 @@ internal sealed class ToDoPlanningService(
                 var slotStart = day.Add(slot.StartTime);
                 var slotEnd = day.Add(slot.EndTime);
 
-                var clampedStart = slotStart < planningStartLocal ? planningStartLocal : slotStart;
-                var clampedEnd = slotEnd > planningEndLocal ? planningEndLocal : slotEnd;
-                if (clampedEnd <= clampedStart)
+                var start = Max(slotStart, planningStartLocal);
+                var end = Min(slotEnd, planningEndLocal);
+                if (end <= start)
                     continue;
 
-                windows.Add(new PlanWindow(clampedStart, clampedEnd));
+                windows.Add(new PlanWindow(start, end));
             }
         }
 
@@ -310,115 +281,268 @@ internal sealed class ToDoPlanningService(
             .ToList();
     }
 
-    private static List<CandidateDecision> BuildPartDecisions(
-        ToDo toDo,
-        int partIndex,
-        int partDurationMinutes,
-        IReadOnlyCollection<PlanWindow> windows,
+    private static List<LocalInterval> TryScheduleTaskIntervals(
+        IReadOnlyList<PlanWindow> windows,
+        List<LocalInterval> occupiedIntervals,
         DateTime earliestStartLocal,
         DateTime? deadlineLocal,
-        DateTime planningStartLocal,
         DateTime planningEndLocal,
-        IReadOnlyCollection<TimeInterval> fixedIntervals,
-        TimeZoneInfo timeZone,
-        CpModel model)
+        int remainingMinutes,
+        bool isSplittable)
     {
-        var decisions = new List<CandidateDecision>();
-        if (partDurationMinutes <= 0)
-            return decisions;
+        var taskIntervals = new List<LocalInterval>();
+
+        if (!isSplittable)
+        {
+            var singleInterval = FindIntervalForNonSplittable(
+                windows,
+                occupiedIntervals,
+                earliestStartLocal,
+                deadlineLocal,
+                planningEndLocal,
+                remainingMinutes);
+
+            if (singleInterval.HasValue)
+            {
+                var interval = singleInterval.Value;
+                AddOccupiedInterval(occupiedIntervals, interval);
+                taskIntervals.Add(interval);
+            }
+
+            return taskIntervals;
+        }
+
+        var minChunkMinutes = Math.Max(1, (int)Math.Ceiling(remainingMinutes / 2d));
+        var pendingMinutes = remainingMinutes;
+
+        if (deadlineLocal.HasValue)
+        {
+            var beforeEnd = Min(deadlineLocal.Value, planningEndLocal);
+            var before = AllocateSplittableSegments(
+                windows,
+                occupiedIntervals,
+                earliestStartLocal,
+                beforeEnd,
+                pendingMinutes,
+                minChunkMinutes);
+            taskIntervals.AddRange(before.Segments);
+            pendingMinutes = before.RemainingMinutes;
+        }
+
+        if (pendingMinutes > 0)
+        {
+            var afterStart = deadlineLocal.HasValue
+                ? Max(earliestStartLocal, deadlineLocal.Value)
+                : earliestStartLocal;
+
+            var after = AllocateSplittableSegments(
+                windows,
+                occupiedIntervals,
+                afterStart,
+                planningEndLocal,
+                pendingMinutes,
+                minChunkMinutes);
+            taskIntervals.AddRange(after.Segments);
+        }
+
+        return taskIntervals;
+    }
+
+    private static LocalInterval? FindIntervalForNonSplittable(
+        IReadOnlyList<PlanWindow> windows,
+        IReadOnlyList<LocalInterval> occupiedIntervals,
+        DateTime earliestStartLocal,
+        DateTime? deadlineLocal,
+        DateTime planningEndLocal,
+        int durationMinutes)
+    {
+        if (deadlineLocal.HasValue)
+        {
+            var beforeDeadline = FindFirstAvailableInterval(
+                windows,
+                occupiedIntervals,
+                earliestStartLocal,
+                Min(deadlineLocal.Value, planningEndLocal),
+                durationMinutes);
+            if (beforeDeadline.HasValue)
+                return beforeDeadline.Value;
+
+            var afterDeadlineStart = Max(earliestStartLocal, deadlineLocal.Value);
+            return FindFirstAvailableInterval(
+                windows,
+                occupiedIntervals,
+                afterDeadlineStart,
+                planningEndLocal,
+                durationMinutes);
+        }
+
+        return FindFirstAvailableInterval(
+            windows,
+            occupiedIntervals,
+            earliestStartLocal,
+            planningEndLocal,
+            durationMinutes);
+    }
+
+    private static (List<LocalInterval> Segments, int RemainingMinutes) AllocateSplittableSegments(
+        IReadOnlyList<PlanWindow> windows,
+        List<LocalInterval> occupiedIntervals,
+        DateTime rangeStart,
+        DateTime rangeEnd,
+        int requiredMinutes,
+        int minChunkMinutes)
+    {
+        var result = new List<LocalInterval>();
+        var remaining = requiredMinutes;
+        var cursor = rangeStart;
+
+        while (remaining > 0)
+        {
+            var nextFree = FindFirstFreeInterval(windows, occupiedIntervals, cursor, rangeEnd);
+            if (!nextFree.HasValue)
+                break;
+
+            var freeInterval = nextFree.Value;
+            var freeMinutes = (int)Math.Floor((freeInterval.EndLocal - freeInterval.StartLocal).TotalMinutes);
+            if (freeMinutes <= 0)
+            {
+                cursor = freeInterval.EndLocal;
+                continue;
+            }
+
+            var chunkMinutes = Math.Min(remaining, freeMinutes);
+            if (chunkMinutes < minChunkMinutes && remaining > minChunkMinutes)
+            {
+                cursor = freeInterval.EndLocal;
+                continue;
+            }
+
+            var segment = new LocalInterval(
+                freeInterval.StartLocal,
+                freeInterval.StartLocal.AddMinutes(chunkMinutes));
+
+            result.Add(segment);
+            AddOccupiedInterval(occupiedIntervals, segment);
+            remaining -= chunkMinutes;
+            cursor = segment.EndLocal;
+        }
+
+        return (result, remaining);
+    }
+
+    private static LocalInterval? FindFirstAvailableInterval(
+        IReadOnlyList<PlanWindow> windows,
+        IReadOnlyList<LocalInterval> occupiedIntervals,
+        DateTime rangeStart,
+        DateTime rangeEnd,
+        int durationMinutes)
+    {
+        if (durationMinutes <= 0 || rangeEnd <= rangeStart)
+            return null;
 
         foreach (var window in windows)
         {
-            var candidateStart = window.StartLocal >= earliestStartLocal
-                ? window.StartLocal
-                : earliestStartLocal;
-
-            if (candidateStart >= planningEndLocal)
+            var start = Max(window.StartLocal, rangeStart);
+            var end = Min(window.EndLocal, rangeEnd);
+            if (end <= start)
                 continue;
 
-            candidateStart = RoundUpToStep(candidateStart, candidateStart.Date, CandidateStepMinutes);
-            while (candidateStart < window.EndLocal)
+            var candidateStart = start;
+            foreach (var occupied in occupiedIntervals)
             {
-                var candidateEnd = candidateStart.AddMinutes(partDurationMinutes);
-                if (candidateEnd > window.EndLocal || candidateEnd > planningEndLocal)
+                if (occupied.EndLocal <= candidateStart)
+                    continue;
+                if (occupied.StartLocal >= end)
                     break;
 
-                var startUtc = ToUtc(candidateStart, timeZone);
-                var endUtc = ToUtc(candidateEnd, timeZone);
-                if (fixedIntervals.Any(x => Overlaps(startUtc, endUtc, x.StartUtc, x.EndUtc)))
-                {
-                    candidateStart = candidateStart.AddMinutes(CandidateStepMinutes);
-                    continue;
-                }
+                if (candidateStart.AddMinutes(durationMinutes) <= occupied.StartLocal)
+                    return new LocalInterval(candidateStart, candidateStart.AddMinutes(durationMinutes));
 
-                var score = GetCandidateScore(toDo.Priority, partDurationMinutes, deadlineLocal, candidateEnd);
-                var startOffsetMinutes = Math.Max(0L, (long)Math.Floor((candidateStart - planningStartLocal).TotalMinutes));
-                var variable = model.NewBoolVar($"t{toDo.Id}_p{partIndex}_s{startUtc.Ticks}");
-
-                decisions.Add(new CandidateDecision(
-                    TaskId: toDo.Id,
-                    PartIndex: partIndex,
-                    StartUtc: startUtc,
-                    EndUtc: endUtc,
-                    Score: score,
-                    StartOffsetMinutes: startOffsetMinutes,
-                    Variable: variable));
-
-                candidateStart = candidateStart.AddMinutes(CandidateStepMinutes);
+                candidateStart = Max(candidateStart, occupied.EndLocal);
+                if (candidateStart >= end)
+                    break;
             }
+
+            if (candidateStart.AddMinutes(durationMinutes) <= end)
+                return new LocalInterval(candidateStart, candidateStart.AddMinutes(durationMinutes));
         }
 
-        return decisions;
+        return null;
     }
 
-    private static long GetCandidateScore(ToDoPriority priority, int durationMinutes, DateTime? deadlineLocal, DateTime candidateEndLocal)
+    private static LocalInterval? FindFirstFreeInterval(
+        IReadOnlyList<PlanWindow> windows,
+        IReadOnlyList<LocalInterval> occupiedIntervals,
+        DateTime rangeStart,
+        DateTime rangeEnd)
     {
-        var priorityWeight = priority switch
-        {
-            ToDoPriority.High => 10_000L,
-            ToDoPriority.Medium => 100L,
-            _ => 1L
-        };
+        if (rangeEnd <= rangeStart)
+            return null;
 
-        long deadlineWeight;
-        if (!deadlineLocal.HasValue)
+        foreach (var window in windows)
         {
-            deadlineWeight = 50L;
+            var start = Max(window.StartLocal, rangeStart);
+            var end = Min(window.EndLocal, rangeEnd);
+            if (end <= start)
+                continue;
+
+            var candidateStart = start;
+            foreach (var occupied in occupiedIntervals)
+            {
+                if (occupied.EndLocal <= candidateStart)
+                    continue;
+                if (occupied.StartLocal >= end)
+                    break;
+
+                if (occupied.StartLocal > candidateStart)
+                    return new LocalInterval(candidateStart, Min(end, occupied.StartLocal));
+
+                candidateStart = Max(candidateStart, occupied.EndLocal);
+                if (candidateStart >= end)
+                    break;
+            }
+
+            if (candidateStart < end)
+                return new LocalInterval(candidateStart, end);
         }
-        else
+
+        return null;
+    }
+
+    private static void AddOccupiedInterval(List<LocalInterval> occupiedIntervals, LocalInterval interval)
+    {
+        occupiedIntervals.Add(interval);
+        var merged = MergeIntervals(occupiedIntervals);
+        occupiedIntervals.Clear();
+        occupiedIntervals.AddRange(merged);
+    }
+
+    private static List<LocalInterval> MergeIntervals(IEnumerable<LocalInterval> intervals)
+    {
+        var sorted = intervals
+            .OrderBy(x => x.StartLocal)
+            .ThenBy(x => x.EndLocal)
+            .ToList();
+
+        if (sorted.Count == 0)
+            return [];
+
+        var merged = new List<LocalInterval> { sorted[0] };
+        for (var i = 1; i < sorted.Count; i++)
         {
-            deadlineWeight = candidateEndLocal <= deadlineLocal.Value
-                ? 100L
-                : 10L;
+            var current = sorted[i];
+            var last = merged[^1];
+
+            if (current.StartLocal > last.EndLocal)
+            {
+                merged.Add(current);
+                continue;
+            }
+
+            merged[^1] = new LocalInterval(last.StartLocal, Max(last.EndLocal, current.EndLocal));
         }
 
-        return durationMinutes * priorityWeight * deadlineWeight;
-    }
-
-    private static List<int> GetTaskPartDurations(ToDo toDo)
-    {
-        if (!toDo.IsSplittable || toDo.EstimatedDurationMinutes <= 1)
-            return [toDo.EstimatedDurationMinutes];
-
-        var firstPart = (int)Math.Ceiling(toDo.EstimatedDurationMinutes / 2d);
-        var secondPart = toDo.EstimatedDurationMinutes - firstPart;
-        if (secondPart <= 0)
-            return [firstPart];
-
-        return [firstPart, secondPart];
-    }
-
-    private static DateTime RoundUpToStep(DateTime value, DateTime origin, int stepMinutes)
-    {
-        if (value <= origin)
-            return origin;
-
-        var minutesFromOrigin = (long)Math.Ceiling((value - origin).TotalMinutes);
-        var remainder = minutesFromOrigin % stepMinutes;
-        if (remainder != 0)
-            minutesFromOrigin += stepMinutes - remainder;
-
-        return origin.AddMinutes(minutesFromOrigin);
+        return merged;
     }
 
     private static DateTime ToUserLocal(DateTime value, TimeZoneInfo timeZone)
@@ -444,14 +568,9 @@ internal sealed class ToDoPlanningService(
         return leftStart < rightEnd && leftEnd > rightStart;
     }
 
-    private sealed record PlanWindow(DateTime StartLocal, DateTime EndLocal);
-    private sealed record TimeInterval(DateTime StartUtc, DateTime EndUtc);
-    private sealed record CandidateDecision(
-        int TaskId,
-        int PartIndex,
-        DateTime StartUtc,
-        DateTime EndUtc,
-        long Score,
-        long StartOffsetMinutes,
-        BoolVar Variable);
+    private static DateTime Min(DateTime left, DateTime right) => left <= right ? left : right;
+    private static DateTime Max(DateTime left, DateTime right) => left >= right ? left : right;
+
+    private readonly record struct PlanWindow(DateTime StartLocal, DateTime EndLocal);
+    private readonly record struct LocalInterval(DateTime StartLocal, DateTime EndLocal);
 }
