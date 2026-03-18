@@ -53,13 +53,14 @@ internal sealed class ToDoPlanningService(
             var planningStartUtc = ToUtc(planningStartLocal, timeZone);
             var planningEndUtc = ToUtc(planningEndLocal, timeZone);
 
+            //Фильтруем задачи, которые нужно распределить
             var reschedulableToDos = activeToDos
-                .Where(x => !x.IsPinned)
+                .Where(x => !x.IsPinned) //незакреплённые
                 .Where(x => x.EstimatedDurationMinutes > 0)
                 .Where(x => ToUserLocal(x.EarliestStart, timeZone) < planningEndLocal)
-                .OrderBy(x => (int)x.Priority)
-                .ThenBy(x => ToUserLocal(x.EarliestStart, timeZone))
-                .ThenBy(x => x.Created)
+                .OrderBy(x => (int)x.Priority) //сортируем сначала по приоритету
+                .ThenBy(x => ToUserLocal(x.EarliestStart, timeZone)) //потом по раннему старту
+                .ThenBy(x => x.Created) //дате создания
                 .ThenBy(x => x.Id)
                 .ToList();
 
@@ -104,15 +105,6 @@ internal sealed class ToDoPlanningService(
                 .ToDictionary(
                     x => x.Key,
                     x => (int)Math.Ceiling(x.Sum(item => (item.EndTime - item.StartTime).TotalMinutes)));
-            var previousIntervalsByTaskId = scheduledToReplace
-                .GroupBy(x => x.TaskId)
-                .ToDictionary(
-                    x => x.Key,
-                    x => x.Select(item => new LocalInterval(
-                            ToUserLocal(item.StartTime, timeZone),
-                            ToUserLocal(item.EndTime, timeZone)))
-                        .ToList());
-
             var occupiedIntervals = MergeIntervals(existingScheduled
                 .Where(x => !scheduledIdsToDelete.Contains(x.Id))
                 .Where(x => Overlaps(x.StartTime, x.EndTime, planningStartUtc, planningEndUtc))
@@ -155,31 +147,14 @@ internal sealed class ToDoPlanningService(
                 var deadlineLocal = toDo.Deadline.HasValue
                     ? ToUserLocal(toDo.Deadline.Value, timeZone)
                     : (DateTime?)null;
-                var taskPreferredOccupied = previousIntervalsByTaskId.TryGetValue(toDo.Id, out var previousIntervals)
-                    ? MergeIntervals(occupiedIntervals.Concat(previousIntervals))
-                    : occupiedIntervals.ToList();
-
                 var taskIntervals = TryScheduleTaskIntervals(
                     windows,
-                    taskPreferredOccupied,
+                    occupiedIntervals.ToList(),
                     earliestStartLocal,
                     deadlineLocal,
                     planningEndLocal,
                     remainingMinutes,
                     toDo.IsSplittable);
-
-                if (taskIntervals.Count == 0 && previousIntervalsByTaskId.ContainsKey(toDo.Id))
-                {
-                    // Fallback: allow previous intervals if no alternative placement exists.
-                    taskIntervals = TryScheduleTaskIntervals(
-                        windows,
-                        occupiedIntervals.ToList(),
-                        earliestStartLocal,
-                        deadlineLocal,
-                        planningEndLocal,
-                        remainingMinutes,
-                        toDo.IsSplittable);
-                }
 
                 if (taskIntervals.Count == 0)
                     continue;
