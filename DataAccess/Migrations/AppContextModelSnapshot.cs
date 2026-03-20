@@ -186,6 +186,36 @@ namespace DataAccess.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("DataAccess.Models.UserCalendar", b =>
+                {
+                    b.Property<int>("UserCalendarId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserCalendarId"));
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Link")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserCalendarId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("userCalendars", (string)null);
+                });
+
             modelBuilder.Entity("DataAccess.Models.ScheduledTask", b =>
                 {
                     b.HasOne("DataAccess.Models.ToDo", null)
@@ -221,6 +251,15 @@ namespace DataAccess.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("DataAccess.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DataAccess.Models.UserCalendar", b =>
+                {
                     b.HasOne("DataAccess.Models.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")

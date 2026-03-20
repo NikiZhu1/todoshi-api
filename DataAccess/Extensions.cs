@@ -14,6 +14,7 @@ public static class Extensions
         serviceCollection.AddScoped<ITimePlanRepository, TimePlanRepository>();
         serviceCollection.AddScoped<ITimeSlotRepository, TimeSlotRepository>();
         serviceCollection.AddScoped<IScheduledTaskRepository, ScheduledTaskRepository>();
+        serviceCollection.AddScoped<IUserCalendarRepository, UserCalendarRepository>();
         serviceCollection.AddDbContext<AppContext>(x =>
         {
             x.UseNpgsql("Host=localhost;Database=todoshi;Username=postgres;Password=postgres");

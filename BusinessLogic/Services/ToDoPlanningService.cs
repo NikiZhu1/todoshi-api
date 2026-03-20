@@ -13,7 +13,11 @@ internal sealed class ToDoPlanningService(
     private static readonly ConcurrentDictionary<int, SemaphoreSlim> PlanningLocks = new();
     private const int DefaultPlanningHorizonDays = 30;
 
-    public async Task<ToDoPlanningResult> PlanAsync(int userId, string? timeZoneId, CancellationToken cancellationToken = default)
+    public async Task<ToDoPlanningResult> PlanAsync(
+        int userId,
+        string? timeZoneId,
+        IReadOnlyCollection<PlanningCalendarEvent>? externalEvents = null,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -52,6 +56,11 @@ internal sealed class ToDoPlanningService(
 
             var planningStartUtc = ToUtc(planningStartLocal, timeZone);
             var planningEndUtc = ToUtc(planningEndLocal, timeZone);
+            var externalBlockedIntervals = MapExternalEventsToIntervals(
+                externalEvents,
+                timeZone,
+                planningStartLocal,
+                planningEndLocal);
 
             //Фильтруем задачи, которые нужно распределить
             var reschedulableToDos = activeToDos
@@ -112,6 +121,13 @@ internal sealed class ToDoPlanningService(
                     ToUserLocal(x.StartTime, timeZone),
                     ToUserLocal(x.EndTime, timeZone)))
                 .ToList());
+            if (externalBlockedIntervals.Count > 0)
+            {
+                occupiedIntervals = MergeIntervals(
+                    occupiedIntervals
+                        .Concat(externalBlockedIntervals)
+                        .ToList());
+            }
             var preservedSegmentsCount = occupiedIntervals.Count;
 
             var uniquePlanIds = reschedulableToDos.Select(x => x.TimePlanId).Distinct().ToList();
@@ -518,6 +534,35 @@ internal sealed class ToDoPlanningService(
         }
 
         return merged;
+    }
+
+    private static List<LocalInterval> MapExternalEventsToIntervals(
+        IReadOnlyCollection<PlanningCalendarEvent>? externalEvents,
+        TimeZoneInfo timeZone,
+        DateTime planningStartLocal,
+        DateTime planningEndLocal)
+    {
+        if (externalEvents is null || externalEvents.Count == 0)
+            return [];
+
+        var mapped = new List<LocalInterval>();
+
+        foreach (var externalEvent in externalEvents)
+        {
+            var eventStartLocal = ToUserLocal(externalEvent.Start, timeZone);
+            var eventEndLocal = ToUserLocal(externalEvent.End, timeZone);
+            if (eventEndLocal <= eventStartLocal)
+                continue;
+
+            var start = Max(eventStartLocal, planningStartLocal);
+            var end = Min(eventEndLocal, planningEndLocal);
+            if (end <= start)
+                continue;
+
+            mapped.Add(new LocalInterval(start, end));
+        }
+
+        return MergeIntervals(mapped);
     }
 
     private static DateTime ToUserLocal(DateTime value, TimeZoneInfo timeZone)

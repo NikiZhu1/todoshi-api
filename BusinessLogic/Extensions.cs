@@ -14,6 +14,7 @@ public static class Extensions
         serviceCollection.AddScoped<ITimeSlotService, TimeSlotService>();
         serviceCollection.AddScoped<IScheduledTaskService, ScheduledTaskService>();
         serviceCollection.AddScoped<IToDoPlanningService, ToDoPlanningService>();
+        serviceCollection.AddScoped<IUserCalendarService, UserCalendarService>();
         return serviceCollection;
     }
 }

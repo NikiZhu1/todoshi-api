@@ -10,6 +10,7 @@ namespace DataAccess
         public DbSet<TimePlan> TimePlans { get; set; }
         public DbSet<TimeSlot> TimeSlots { get; set; }
         public DbSet<ScheduledTask> ScheduledTasks { get; set; }
+        public DbSet<UserCalendar> UserCalendars { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -71,6 +72,26 @@ namespace DataAccess
                 entity.HasOne<ToDo>()
                     .WithMany()
                     .HasForeignKey(x => x.TaskId)
+                    .IsRequired();
+            });
+
+            modelBuilder.Entity<UserCalendar>(entity =>
+            {
+                entity.HasKey(x => x.UserCalendarId);
+                entity.ToTable("userCalendars");
+
+                entity.Property(x => x.Title)
+                    .IsRequired();
+
+                entity.Property(x => x.Format)
+                    .IsRequired();
+
+                entity.Property(x => x.Link)
+                    .IsRequired();
+
+                entity.HasOne<User>()
+                    .WithMany()
+                    .HasForeignKey(x => x.UserId)
                     .IsRequired();
             });
 

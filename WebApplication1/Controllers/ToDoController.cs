@@ -98,7 +98,9 @@ public class ToDoController(
     }
 
     [HttpPost("plan")]
-    public async Task<IActionResult> PlanAsync([FromQuery] string? timeZoneId = null)
+    public async Task<IActionResult> PlanAsync(
+        [FromBody] List<PlanningEventDto>? events,
+        [FromQuery] string? timeZoneId = null)
     {
         try
         {
@@ -106,7 +108,14 @@ public class ToDoController(
             if (authorizedUserId is null)
                 return Unauthorized("Invalid token");
 
-            var result = await toDoPlanningService.PlanAsync(authorizedUserId.Value, timeZoneId);
+            var planningEvents = events?
+                .Select(x => new PlanningCalendarEvent(
+                    x.Title,
+                    x.Start,
+                    x.End))
+                .ToList();
+
+            var result = await toDoPlanningService.PlanAsync(authorizedUserId.Value, timeZoneId, planningEvents);
             return Ok(result);
         }
         catch (ArgumentException ex)

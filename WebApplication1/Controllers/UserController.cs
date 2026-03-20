@@ -46,6 +46,15 @@ public class UserController(IUserService userService) : ControllerBase
         }
     }
 
+    // [HttpGet("calendar")]
+    // public async Task<IActionResult> GetCalendar(string link)
+    // {
+    //     using var http = new HttpClient();
+    //     var data = await http.GetStringAsync(link);
+
+    //     return Content(data, "text/calendar");
+    // }
+
     [HttpPost("login")]
     public async Task<IActionResult> LoginAsync([FromBody] AuthDto dto)
     {
