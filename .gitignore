@@ -362,4 +362,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
-WebApplication1/.env
+WebApplication/.env
+/BusinessLogic/Сервисы.cd
+/WebApplication1/.env
