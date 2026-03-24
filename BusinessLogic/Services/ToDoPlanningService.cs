@@ -68,7 +68,8 @@ internal sealed class ToDoPlanningService(
                 .Where(x => x.EstimatedDurationMinutes > 0)
                 .Where(x => ToUserLocal(x.EarliestStart, timeZone) < planningEndLocal)
                 .OrderBy(x => (int)x.Priority) //сортируем сначала по приоритету
-                .ThenBy(x => ToUserLocal(x.EarliestStart, timeZone)) //потом по раннему старту
+                // .ThenBy(x => ToUserLocal(x.EarliestStart, timeZone)) //потом по раннему старту
+                .ThenBy(x => x.Deadline.HasValue ? ToUserLocal(x.Deadline.Value, timeZone) : DateTime.MaxValue) // по дедлайну
                 .ThenBy(x => x.Created) //дате создания
                 .ThenBy(x => x.Id)
                 .ToList();
@@ -303,7 +304,7 @@ internal sealed class ToDoPlanningService(
             return taskIntervals;
         }
 
-        var minChunkMinutes = Math.Max(1, (int)Math.Ceiling(remainingMinutes / 2d));
+        var minChunkMinutes = Math.Max(60, (int)Math.Ceiling(remainingMinutes / 2d));
         var pendingMinutes = remainingMinutes;
 
         if (deadlineLocal.HasValue)
