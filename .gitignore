@@ -364,3 +364,4 @@ MigrationBackup/
 FodyWeavers.xsd
 # WebApplication/*.env
 *.cd
+/WebApplication1/.env
