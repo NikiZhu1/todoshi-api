@@ -17,4 +17,8 @@ public interface ITimePlanRepository
     Task<TimePlan?> GetByIdWithSlotsAsync(int id);
 
     Task<IEnumerable<TimePlan>> GetByUserIdWithSlotsAsync(int userId);
+
+    Task<TimePlan?> GetDefaultByUserIdAsync(int userId);
+
+    Task ReassignToDosAsync(int sourceTimePlanId, int targetTimePlanId);
 }

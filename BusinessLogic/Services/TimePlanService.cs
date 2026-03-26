@@ -30,6 +30,12 @@ internal class TimePlanService(ITimePlanRepository timePlanRepository) : ITimePl
         if (existingTimePlan.IsDefault)
             throw new InvalidOperationException("Default time plan cannot be deleted.");
 
+        var defaultTimePlan = await timePlanRepository.GetDefaultByUserIdAsync(existingTimePlan.UserId);
+        if (defaultTimePlan == null)
+            throw new InvalidOperationException("Default time plan was not found.");
+
+        await timePlanRepository.ReassignToDosAsync(existingTimePlan.Id, defaultTimePlan.Id);
+
         await timePlanRepository.DeleteAsync(id);
         return true;
     }

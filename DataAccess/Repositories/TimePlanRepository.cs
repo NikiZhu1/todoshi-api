@@ -55,4 +55,19 @@ internal class TimePlanRepository(AppContext context) : ITimePlanRepository
             .Where(x => x.UserId == userId)
             .ToListAsync();
     }
+
+    public async Task<TimePlan?> GetDefaultByUserIdAsync(int userId)
+    {
+        return await context.TimePlans
+            .FirstOrDefaultAsync(x => x.UserId == userId && x.IsDefault);
+    }
+
+    public async Task ReassignToDosAsync(int sourceTimePlanId, int targetTimePlanId)
+    {
+        await context.ToDos
+            .Where(x => x.TimePlanId == sourceTimePlanId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.TimePlanId, targetTimePlanId)
+                .SetProperty(x => x.Status, 0));
+    }
 }
